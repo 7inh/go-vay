@@ -7,6 +7,8 @@ WORKDIR /app
 COPY package.json ./
 COPY public ./public
 COPY server ./server
+RUN mkdir -p /app/data && chown node:node /app/data
+VOLUME /app/data
 ENV PORT=8080 HOST=0.0.0.0 GNUGO_PATH=/usr/games/gnugo
 EXPOSE 8080
 USER node

@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node test/run-tests.js",
+    "test": "node test/run-tests.js && node test/rooms-test.js",
     "test:opensource": "node test/diff-opensource.js",
     "match": "node test/match-gnugo.js"
   },

@@ -15,12 +15,15 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const { createRooms } = require("./rooms.js");
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "0.0.0.0";
 const PUBLIC = path.resolve(__dirname, "..", "public");
 const TIMEOUT = Number(process.env.ENGINE_TIMEOUT_MS) || 60000;
 const MAX_QUEUE = 16;
+const ROOMS = createRooms({ file: process.env.ROOMS_FILE || path.resolve(__dirname, "..", "data", "rooms.json") });
+setInterval(() => ROOMS.prune(), 3600e3).unref();
 
 function findExecutable(names) {
   for (const n of names) {
@@ -188,6 +191,14 @@ const server = http.createServer(async (req, res) => {
       const out = await q.e.proc(q.rules).run(async g => { await loadPosition(g, q, q.e.id); return g.send("final_status_list dead"); });
       return sendJSON(res, 200, { dead: out.split(/\s+/).filter(Boolean) });
     }
+    if (url.pathname === "/api/rooms" && req.method === "GET") return sendJSON(res, 200, { rooms: ROOMS.lobby() });
+    if (url.pathname === "/api/rooms" && req.method === "POST") return sendJSON(res, 200, ROOMS.create(await readBody(req)));
+    const m = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9]{4,12})\/(join|action|events)$/);
+    if (m) {
+      if (m[2] === "events" && req.method === "GET") return ROOMS.subscribe(m[1], url.searchParams.get("token"), req, res);
+      if (m[2] === "join" && req.method === "POST") return sendJSON(res, 200, ROOMS.join(m[1], await readBody(req)));
+      if (m[2] === "action" && req.method === "POST") return sendJSON(res, 200, ROOMS.action(m[1], await readBody(req)));
+    }
     if (url.pathname.startsWith("/api/")) return sendJSON(res, 404, { error: "Không có API này" });
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
     serveStatic(req, res);
@@ -203,6 +214,7 @@ server.listen(PORT, HOST, () => {
   if (KATAGO_CMD) console.log("  KataGo: " + KATAGO_CMD);
 });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => {
+  try { ROOMS.flush(); } catch (e) { console.error("Lưu phòng lỗi:", e.message); }
   for (const e of Object.values(ENGINES)) for (const r of ["chinese", "japanese"]) { const p = e.proc(r); if (p) p.kill(); }
   process.exit(0);
 });

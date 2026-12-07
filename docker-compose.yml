@@ -4,8 +4,12 @@ services:
     ports:
       - "8080:8080"
     restart: unless-stopped
-    # Muốn thêm KataGo: gắn thư mục chứa katago + model + gtp.cfg rồi bỏ chú thích hai dòng dưới
-    # volumes:
+    volumes:
+      - ban-vay-data:/app/data   # phòng chơi trực tuyến (rooms.json)
+    # Muốn thêm KataGo: gắn thư mục chứa katago + model + gtp.cfg rồi bỏ chú thích các dòng dưới
     #   - ./katago:/katago:ro
     # environment:
     #   KATAGO_CMD: "/katago/katago gtp -model /katago/model.bin.gz -config /katago/gtp.cfg"
+
+volumes:
+  ban-vay-data:

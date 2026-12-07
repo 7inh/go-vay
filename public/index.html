@@ -20,6 +20,9 @@
   <div class="chips" id="chips"></div>
   <div class="top-actions">
     <button class="btn primary" id="b-new">Ván mới</button>
+    <button class="btn" id="b-online" title="Sảnh chơi trực tuyến">Trực tuyến</button>
+    <button class="btn" id="b-share" title="Chép đường dẫn mời vào phòng" hidden>Mời bạn</button>
+    <button class="btn" id="b-leave" hidden>Rời phòng</button>
     <button class="btn" id="b-save" title="Tải ván cờ về dạng SGF">Lưu SGF</button>
     <label class="btn" for="f-sgf" title="Mở tệp SGF">Mở SGF</label>
     <input type="file" id="f-sgf" accept=".sgf,application/x-go-sgf,text/plain" hidden>
@@ -101,6 +104,7 @@
       <div class="seg">
         <label><input type="radio" name="opp" value="ai" checked><span>Máy</span></label>
         <label><input type="radio" name="opp" value="human"><span>Hai người cùng máy</span></label>
+        <label><input type="radio" name="opp" value="online"><span>Trực tuyến (tạo phòng)</span></label>
       </div>
     </fieldset>
     <fieldset id="fs-color">
@@ -117,6 +121,8 @@
         <label><input type="radio" name="size" value="9"><span>9 × 9</span></label>
         <label><input type="radio" name="size" value="13"><span>13 × 13</span></label>
         <label><input type="radio" name="size" value="19" checked><span>19 × 19</span></label>
+        <label><input type="radio" name="size" value="custom"><span>Tuỳ chọn</span></label>
+        <input type="number" name="sizeCustom" id="f-size-custom" min="5" max="19" step="1" value="15" inputmode="numeric" aria-label="Kích thước bàn tuỳ chọn (5–19)" style="width:4.5em;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2);color:inherit">
       </div>
     </fieldset>
     <div class="grid2">
@@ -140,6 +146,22 @@
     <div class="row end">
       <button class="btn" value="cancel" formnovalidate>Huỷ</button>
       <button class="btn primary" value="ok" id="b-start">Bắt đầu</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-online" aria-labelledby="dlg-online-title">
+  <form method="dialog" id="form-online">
+    <h2 id="dlg-online-title">Chơi trực tuyến</h2>
+    <label class="field">Tên của bạn
+      <input type="text" id="f-online-name" maxlength="24" placeholder="Người chơi" autocomplete="nickname">
+    </label>
+    <div class="panel-head lobby-head"><h3>Phòng đang mở</h3><button class="btn small" type="button" id="b-lobby-refresh">Làm mới</button></div>
+    <ul class="lobby" id="lobby-list"><li class="muted small">Đang tải…</li></ul>
+    <p class="muted small">Phòng còn chỗ thì bấm <b>Vào chơi</b>; phòng đã đủ hai người thì có thể <b>Xem</b>. Ai có đường dẫn phòng cũng vào xem được.</p>
+    <div class="row end">
+      <button class="btn" value="cancel" formnovalidate>Đóng</button>
+      <button class="btn primary" type="button" id="b-lobby-create">Tạo phòng mới</button>
     </div>
   </form>
 </dialog>
@@ -175,6 +197,7 @@
       <li>Bấm vào giao điểm để đặt quân. Quân hết khí bị bắt; cấm tự sát và cấm lặp lại thế cờ cũ (luật cướp/kô).</li>
       <li>Hai bên <b>bỏ lượt liên tiếp</b> thì ván dừng. Máy đoán quân chết, bạn bấm vào nhóm quân để sửa, rồi xác nhận kết quả.</li>
       <li><b>Trung Quốc</b>: điểm = quân sống + đất. <b>Nhật – Hàn</b>: điểm = đất + tù binh. Komi là điểm bù cho Trắng.</li>
+      <li><b>Trực tuyến</b>: tạo phòng rồi bấm “Mời bạn” để chép đường dẫn gửi cho đối thủ, hoặc vào phòng có sẵn trong sảnh. Người thứ ba mở đường dẫn sẽ được xem ván. Đi lại cần đối thủ đồng ý; khi đếm điểm cả hai bên cùng đánh dấu quân chết và cùng đồng ý kết quả.</li>
       <li>Thanh xem lại dưới bàn cờ giúp lùi/tới từng nước. “Chơi tiếp từ đây” sẽ bỏ các nước sau đó.</li>
     </ul>
     <h3>Phím tắt</h3>
@@ -193,6 +216,7 @@
 <script src="js/rules.js"></script>
 <script src="js/board-view.js"></script>
 <script src="js/engines.js"></script>
+<script src="js/online.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

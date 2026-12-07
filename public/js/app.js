@@ -19,18 +19,24 @@
   const S = {
     game: null, phase: "play", dead: new Set(), deadSrc: "", view: null, thinking: false, token: 0,
     hint: null, evals: [], clocks: { 1: 0, 2: 0 }, tickAt: Date.now(), result: null, paused: false,
-    serverEngines: []
+    serverEngines: [], online: null
   };
   const view = new BoardView($("board"), onBoardClick);
 
   // ---------- tiện ích ----------
-  const isAI = c => cfg.human !== 0 && c !== cfg.human;
+  const isAI = c => !S.online && cfg.human !== 0 && c !== cfg.human;
+  const ON = () => S.online && S.online.state;
   function engineLabel(c = cfg) {
     if (c.engine === "local") { const L = Engines.LOCAL_LEVELS.find(l => l.id === c.level); return `Máy trong trình duyệt · ${L ? L.name : ""}`; }
     const e = S.serverEngines.find(x => x.id === c.engine);
     return (e ? e.name : c.engine) + (c.engine === "gnugo" ? ` · cấp ${c.level}` : "");
   }
   function playerName(color) {
+    if (S.online) {
+      const st = ON(), pl = st && st.players[color];
+      if (!pl) return "Đang chờ người chơi…";
+      return S.online.you === color ? `Bạn (${pl.name})` : pl.name;
+    }
     if (cfg.human === 0) return "Người chơi " + NAME[color];
     return color === cfg.human ? "Bạn" : engineLabel();
   }
@@ -61,6 +67,7 @@
 
   // ---------- lưu và khôi phục ----------
   function save() {
+    if (S.online) return;
     store.set("bv-cfg", cfg);
     store.set("bv-save", {
       cfg, sgf: S.game.toSGF(), clocks: S.clocks, evals: S.evals, phase: S.phase,
@@ -102,10 +109,14 @@
 
   // ---------- đi quân ----------
   function liveView() { return S.view === null || S.view >= S.game.moves.length; }
-  function canHumanMove() { return S.phase === "play" && !S.game.resigned && liveView() && !S.thinking && !isAI(S.game.turn); }
+  function canHumanMove() {
+    if (S.online) { const st = ON(); return !!st && S.phase === "play" && !S.game.resigned && liveView() && st.you === S.game.turn && !!st.players[1] && !!st.players[2]; }
+    return S.phase === "play" && !S.game.resigned && liveView() && !S.thinking && !isAI(S.game.turn);
+  }
 
   function onBoardClick(p) {
     const g = S.game;
+    if (S.online) { onlineClick(p); return; }
     if (S.phase === "scoring") { toggleDead(p); return; }
     if (S.phase === "over") { status("Ván đã kết thúc. Bấm Ván mới để chơi tiếp, hoặc dùng thanh xem lại."); return; }
     if (!liveView()) { status("Bạn đang xem lại ván. Bấm ⏭ để về nước mới nhất, hoặc “Chơi tiếp từ đây”."); return; }
@@ -286,7 +297,7 @@
     const g = S.game, idx = shownIndex(), st = g.states[idx];
     const frame = $("board-frame");
     frame.classList.toggle("wait", S.thinking);
-    frame.classList.toggle("play", canHumanMove() || S.phase === "scoring");
+    frame.classList.toggle("play", canHumanMove() || (S.phase === "scoring" && (!S.online || !!(ON() && ON().you))));
     let numbers = null;
     if (prefs.numbers) {
       numbers = new Map();
@@ -308,6 +319,9 @@
       const thinkingNow = S.thinking && g.turn === c && S.phase === "play";
       sub.textContent = thinkingNow ? (isAI(c) ? "Đang nghĩ" : "Đang tìm gợi ý") : (c === 2 && g.komi ? `Komi ${fmt(g.komi)}` : (c === 1 && g.setup.length ? `Chấp ${g.setup.length} quân` : ""));
       sub.classList.toggle("thinking", thinkingNow);
+      const opl = ON() && ON().players[c];
+      sub.classList.toggle("offline", !!(opl && !opl.online));
+      if (opl && !opl.online) sub.textContent = "Mất kết nối";
       $("caps-" + c).textContent = "Tù binh " + st.captures[c];
       $("pl-" + c).classList.toggle("active", S.phase === "play" && !g.resigned && st.turn === c);
     }
@@ -316,15 +330,16 @@
     // chips
     const chips = [`${g.size} × ${g.size}`, g.rules === "japanese" ? "Luật Nhật – Hàn" : "Luật Trung Quốc", `Komi ${fmt(g.komi)}`];
     if (g.setup.length) chips.push(`Chấp ${g.setup.length}`);
-    chips.push(cfg.human === 0 ? "Hai người" : engineLabel());
-    $("chips").innerHTML = chips.map(c => `<span class="chip">${c}</span>`).join("");
+    if (S.online) chips.push(`<span class="chip live">Trực tuyến · Phòng ${S.online.id}${ON() && !ON().you ? " · Đang xem" : ""}</span>`);
+    else chips.push(cfg.human === 0 ? "Hai người" : engineLabel());
+    $("chips").innerHTML = chips.map(c => c.startsWith("<span") ? c : `<span class="chip">${c}</span>`).join("");
 
     // xem lại
     const n = g.moves.length;
     $("nav-count").textContent = S.view === null ? `Nước ${n}` : `Nước ${idx} / ${n}`;
     $("nav-first").disabled = $("nav-prev").disabled = idx === 0;
     $("nav-next").disabled = $("nav-last").disabled = S.view === null;
-    $("nav-branch").hidden = S.view === null || S.phase === "scoring";
+    $("nav-branch").hidden = S.view === null || S.phase === "scoring" || !!S.online;
 
     // nút
     const playing = S.phase === "play" && !g.resigned;
@@ -334,6 +349,18 @@
     $("b-undo").disabled = !n || S.phase === "scoring";
     $("b-aimove").hidden = !(playing && isAI(g.turn) && !S.thinking && liveView());
     $("actions").hidden = S.phase === "scoring";
+    $("b-hint").hidden = !!S.online;
+    $("b-share").hidden = $("b-leave").hidden = !S.online;
+    $("b-undo").textContent = S.online ? "Xin đi lại" : "Đi lại";
+    $("b-confirm").textContent = S.online ? "Đồng ý kết quả" : "Xác nhận kết quả";
+    if (S.online) {
+      const st = ON(), you = st ? st.you : 0;
+      $("actions").hidden = S.phase === "scoring" || !you;
+      $("b-resign").disabled = !you || S.phase === "over";
+      $("b-undo").disabled = !you || S.phase === "over" || st.undoReq === you || !g.moves.some(m => m.c === you);
+      $("b-confirm").hidden = $("b-resume").hidden = !you;
+      $("b-confirm").disabled = !!(st && you && st.accept[you]);
+    } else { $("b-confirm").hidden = $("b-resume").hidden = false; $("b-confirm").disabled = false; }
 
     // đếm điểm
     $("scoring").hidden = S.phase !== "scoring";
@@ -346,7 +373,7 @@
     const g = S.game;
     for (const c of [1, 2]) {
       let ms = S.clocks[c];
-      if (S.phase === "play" && !g.resigned && g.turn === c && S.view === null) ms += Date.now() - S.tickAt;
+      if (S.phase === "play" && !g.resigned && g.turn === c && S.view === null && (!S.online || (ON() && ON().running))) ms += Date.now() - S.tickAt;
       $("clock-" + c).textContent = clockText(ms);
     }
   }
@@ -417,11 +444,12 @@
     const f = $("form-new"), h = Number(f.handicap.value), rules = f.rules.value;
     $("f-komi").value = h > 0 ? 0.5 : rules === "japanese" ? 6.5 : 7.5;
   }
-  function openNewGame() {
+  function openNewGame(mode) {
     const f = $("form-new");
-    f.opp.value = cfg.human === 0 ? "human" : "ai";
+    f.opp.value = typeof mode === "string" ? mode : S.online ? "online" : cfg.human === 0 ? "human" : "ai";
     f.color.value = cfg.human === 2 ? "2" : "1";
-    f.size.value = String(cfg.size);
+    if ([9, 13, 19].includes(cfg.size)) f.size.value = String(cfg.size);
+    else { f.size.value = "custom"; $("f-size-custom").value = cfg.size; }
     f.rules.value = cfg.rules;
     fillHandicap(cfg.size, cfg.handicap);
     $("f-komi").value = cfg.komi;
@@ -436,10 +464,161 @@
     openDialog("dlg-new");
   }
   function syncOpp() {
-    const ai = $("form-new").opp.value === "ai";
-    $("fs-color").hidden = !ai; $("lab-engine").hidden = !ai;
+    const opp = $("form-new").opp.value, ai = opp === "ai";
+    $("fs-color").hidden = opp === "human"; $("lab-engine").hidden = !ai;
+    $("b-start").textContent = opp === "online" ? "Tạo phòng" : "Bắt đầu";
     $("lab-level").hidden = !ai || $("f-level").options.length <= 1;
     $("engine-note").hidden = !ai;
+  }
+
+  // ---------- trực tuyến ----------
+  const RULES_SHORT = { chinese: "Luật TQ", japanese: "Luật Nhật – Hàn" };
+  const esc = t => String(t).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  function roomLink(id) { return location.origin + location.pathname + "#r=" + id; }
+  async function onlineAct(type, extra) {
+    try { await Online.action(S.online.id, type, extra); return true; }
+    catch (e) { sound("bad"); status(e.message, "warn"); return false; }
+  }
+  function onlineClick(p) {
+    const st = ON(), g = S.game;
+    if (!st) return;
+    if (!st.you) { status("Bạn đang xem ván này."); return; }
+    if (S.phase === "scoring") { onlineAct("toggle-dead", { p }); return; }
+    if (S.phase === "over") { status("Ván đã kết thúc. Bấm Rời phòng hoặc vào sảnh Trực tuyến để chơi ván khác."); return; }
+    if (!liveView()) { status("Bạn đang xem lại ván. Bấm ⏭ để về nước mới nhất."); return; }
+    if (!st.players[1] || !st.players[2]) { status("Đang chờ đối thủ vào phòng. Bấm “Mời bạn” để chép đường dẫn gửi đi."); return; }
+    if (g.turn !== st.you) { status("Chưa tới lượt bạn, đối thủ đang nghĩ."); return; }
+    const chk = g.check(p);
+    if (chk.err) {
+      sound("bad");
+      status({ occupied: "Điểm này đã có quân.", suicide: "Nước tự sát bị cấm: nhóm quân sẽ không còn khí.",
+        ko: "Luật cướp (kô): nước này lặp lại thế cờ cũ. Hãy đi chỗ khác trước." }[chk.err] || "Nước đi không hợp lệ.", "warn");
+      return;
+    }
+    onlineAct("move", { p });
+  }
+  function onlineStatus() {
+    const st = ON(), g = S.game, you = st.you, opp = 3 - you;
+    if (S.phase === "over") return;
+    if (!st.players[1] || !st.players[2]) { status(`Phòng ${st.id}: đang chờ đối thủ. Bấm “Mời bạn” để chép đường dẫn gửi đi, hoặc đợi người trong sảnh vào.`); return; }
+    if (you && st.undoReq === you) { status("Đã gửi yêu cầu đi lại, chờ đối thủ trả lời."); return; }
+    if (S.phase === "scoring") {
+      const acc = c => st.accept[c] ? "đã đồng ý" : "chưa đồng ý";
+      status(`Đếm điểm: bấm vào nhóm quân để đánh dấu chết/sống. Đen ${acc(1)}, Trắng ${acc(2)}.`);
+      return;
+    }
+    const last = g.moves.length ? g.moves[g.moves.length - 1] : null;
+    let msg = last ? `${playerName(last.c)} ${last.p < 0 ? "bỏ lượt" : "đi " + g.toGTP(last.p)}${last.cap && last.cap.length ? `, bắt ${last.cap.length} quân` : ""}. ` : "";
+    if (!you) msg += `Lượt ${NAME[g.turn]}. Bạn đang xem.`;
+    else if (g.turn === you) msg += "Tới lượt bạn." + (st.players[opp].online ? "" : " (Đối thủ đang mất kết nối.)");
+    else msg += st.players[opp].online ? "Chờ đối thủ đi." : "Đối thủ đang mất kết nối, chờ họ quay lại.";
+    status(msg, you && g.turn === you ? "good" : "");
+  }
+  function applyState(st) {
+    const o = S.online; if (!o || st.id !== o.id) return;
+    const prev = o.state, first = !prev;
+    const g = new Game(st.cfg);
+    for (const p of st.moves) { if (p < 0) g.pass(); else g.play(p); }
+    if (st.resigned) g.resign(st.resigned);
+    const grew = prev && st.moves.length > prev.moves.length;
+    const live = S.view === null;
+    o.state = st; o.you = st.you;
+    S.game = g; S.phase = st.phase; S.dead = new Set(st.dead); S.result = st.result;
+    S.clocks = { ...st.clocks }; S.tickAt = Date.now() - (st.elapsed || 0);
+    S.deadSrc = "cả hai bên cùng đánh dấu"; S.hint = null;
+    if (!live && S.view > g.moves.length) S.view = null;
+    if (grew) { const m = g.moves[g.moves.length - 1]; sound(m.p < 0 ? "pass" : m.cap.length ? "capture" : "stone"); }
+    else if (prev && prev.dead.length !== st.dead.length) sound("pass");
+    render(); onlineStatus();
+    if (st.phase === "over" && (first ? false : prev.phase !== "over")) showOnlineResult();
+    else if (st.phase === "over" && first) status(onlineResultLine() + ". Ván đã kết thúc.");
+    if (st.you && st.undoReq === 3 - st.you && !(prev && prev.undoReq === st.undoReq && prev.moves.length === st.moves.length)) askUndo();
+  }
+  async function askUndo() {
+    const ok = await confirmBox("Đối thủ xin đi lại nước vừa rồi. Bạn có đồng ý không?", "Đồng ý");
+    const st = ON(); if (!st || st.undoReq !== 3 - st.you) return;
+    onlineAct("undo-answer", { ok });
+  }
+  function onlineResultLine() {
+    const r = S.result, st = ON(); if (!r) return "";
+    const w = r.winner;
+    let line = r.reason === "resign" ? `${NAME[w]} thắng do ${NAME[3 - w]} xin thua` : w ? `${NAME[w]} thắng ${fmt(r.margin)} điểm` : "Hoà";
+    if (st && st.you && w) line += w === st.you ? " — bạn thắng!" : " — bạn thua.";
+    return line;
+  }
+  function showOnlineResult() {
+    const line = onlineResultLine(), g = S.game, r = S.result;
+    $("res-line").textContent = line;
+    $("res-table").innerHTML = r.reason === "score" ? scoreRowsHTML(g.score(S.dead), g.rules) : "";
+    status(line + ".", ON().you && r.winner === ON().you ? "good" : "");
+    openDialog("dlg-result");
+  }
+  async function enterRoom(id, quiet) {
+    id = String(id || "").toUpperCase();
+    if (!Online.name) Online.name = prompt("Tên của bạn khi chơi trực tuyến (bỏ trống nếu chỉ xem):", "") || "";
+    let r;
+    try { r = await Online.join(id); }
+    catch (e) { status("Không vào được phòng " + id + ": " + e.message, "warn"); if (!S.online) clearHash(); return; }
+    if (S.online && S.online.es) S.online.es.close();
+    cancelThinking();
+    S.online = { id: r.id, you: r.color, state: null, es: null };
+    S.view = null; S.evals = []; S.paused = false;
+    history.replaceState(null, "", "#r=" + r.id);
+    status(r.color ? `Đã vào phòng ${r.id}, bạn cầm ${NAME[r.color]}.` : `Phòng ${r.id} đã đủ người, bạn đang xem.`);
+    S.online.es = Online.connect(r.id, applyState, state => {
+      if (!S.online) return;
+      if (state === "retry") status("Mất kết nối máy chủ, đang thử lại…", "warn");
+      else if (state === "closed") status("Không kết nối được phòng này nữa. Bấm Rời phòng.", "warn");
+    });
+    if (!quiet) { const d = $("dlg-online"); if (d.open) d.close(); }
+  }
+  function clearHash() { if (location.hash) history.replaceState(null, "", location.pathname + location.search); }
+  function leaveRoom() {
+    if (!S.online) return;
+    if (S.online.es) S.online.es.close();
+    S.online = null; clearHash();
+    S.view = null; S.hint = null; S.evals = [];
+    if (!restore()) {
+      S.game = new Game({ size: cfg.size, komi: cfg.komi, rules: cfg.rules, handicap: cfg.handicap });
+      Object.assign(S, { phase: "play", dead: new Set(), result: null, clocks: { 1: 0, 2: 0 }, tickAt: Date.now() });
+    }
+    render();
+    status("Đã rời phòng, quay về ván trên máy này.");
+    maybeAI();
+  }
+  async function createRoom(opt) {
+    if (!Online.name) Online.name = prompt("Tên của bạn khi chơi trực tuyến:", "") || "";
+    try {
+      const r = await Online.create(opt);
+      await enterRoom(r.id);
+      copyLink(true);
+    } catch (e) { status("Không tạo được phòng: " + e.message, "warn"); }
+  }
+  async function copyLink(auto) {
+    if (!S.online) return;
+    const url = roomLink(S.online.id);
+    try { await navigator.clipboard.writeText(url); status(`${auto ? "Đã tạo phòng. " : ""}Đã chép đường dẫn mời: ${url}`, "good"); }
+    catch (e) { prompt("Gửi đường dẫn này cho đối thủ:", url); }
+  }
+  async function refreshLobby() {
+    const ul = $("lobby-list");
+    let rooms;
+    try { rooms = await Online.list(); }
+    catch (e) { ul.innerHTML = `<li class="muted small">${esc(e.message)}</li>`; return; }
+    if (!rooms.length) { ul.innerHTML = `<li class="muted small">Chưa có phòng nào. Bấm “Tạo phòng mới” để mở phòng.</li>`; return; }
+    ul.innerHTML = rooms.map(r => {
+      const names = `${r.black ? esc(r.black) : "—"} <span class="muted">(Đen)</span> vs ${r.white ? esc(r.white) : "—"} <span class="muted">(Trắng)</span>`;
+      const meta = [`${r.size}×${r.size}`, RULES_SHORT[r.rules], `Komi ${fmt(r.komi)}`, r.handicap ? `Chấp ${r.handicap}` : "",
+        r.moves ? `${r.moves} nước` : "chưa đi", r.watchers ? `${r.watchers} đang xem` : ""].filter(Boolean).join(" · ");
+      return `<li class="room"><div><div class="room-names">${names}</div><div class="room-meta">${meta}</div></div>
+        <button class="btn small ${r.open ? "primary" : ""}" type="button" data-room="${esc(r.id)}">${r.open ? "Vào chơi" : "Xem"}</button></li>`;
+    }).join("");
+  }
+  let lobbyTimer = null;
+  function openLobby() {
+    $("f-online-name").value = Online.name;
+    refreshLobby(); clearInterval(lobbyTimer); lobbyTimer = setInterval(refreshLobby, 5000);
+    openDialog("dlg-online");
   }
 
   // ---------- SGF ----------
@@ -471,7 +650,7 @@
   }
 
   // ---------- gắn sự kiện ----------
-  $("b-new").onclick = openNewGame;
+  $("b-new").onclick = () => openNewGame();
   $("b-save").onclick = downloadSGF;
   $("f-sgf").onchange = e => { const f = e.target.files[0]; if (f) openSGF(f); e.target.value = ""; };
   $("b-help").onclick = () => openDialog("dlg-help");
@@ -479,25 +658,38 @@
     const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     prefs.theme = cur === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = prefs.theme; store.set("bv-prefs", prefs); render();
   };
-  $("b-pass").onclick = () => { if (canHumanMove()) doPass(false); };
-  $("b-undo").onclick = undo;
+  $("b-pass").onclick = () => { if (!canHumanMove()) return; if (S.online) onlineAct("pass"); else doPass(false); };
+  $("b-undo").onclick = () => { if (S.online) { if (ON() && ON().you) onlineAct("undo-request"); } else undo(); };
+  $("b-online").onclick = openLobby;
+  $("b-share").onclick = () => copyLink(false);
+  $("b-leave").onclick = async () => { if (!ON() || !ON().you || S.phase === "over" || await confirmBox("Rời phòng? Ván vẫn được giữ trên máy chủ, mở lại đường dẫn phòng để chơi tiếp.", "Rời phòng")) leaveRoom(); };
+  $("b-lobby-refresh").onclick = refreshLobby;
+  $("b-lobby-create").onclick = () => { Online.name = $("f-online-name").value; $("dlg-online").close(); openNewGame("online"); };
+  $("f-online-name").onchange = e => { Online.name = e.target.value; };
+  $("lobby-list").onclick = e => { const b = e.target.closest("button[data-room]"); if (b) { Online.name = $("f-online-name").value; enterRoom(b.dataset.room); } };
+  $("dlg-online").addEventListener("close", () => clearInterval(lobbyTimer));
   $("b-hint").onclick = hint;
   $("b-resign").onclick = async () => {
-    const g = S.game; if (S.phase !== "play" || g.resigned) return;
+    const g = S.game;
+    if (S.online) {
+      if (ON() && ON().you && S.phase !== "over" && await confirmBox("Bạn chắc chắn muốn xin thua ván này?", "Xin thua")) onlineAct("resign");
+      return;
+    }
+    if (S.phase !== "play" || g.resigned) return;
     const loser = cfg.human === 0 ? g.turn : cfg.human;
     if (!(await confirmBox(`${cfg.human === 0 ? NAME[loser] : "Bạn"} chắc chắn muốn xin thua ván này?`, "Xin thua"))) return;
     cancelThinking(); g.resign(loser); tickClock(g.turn);
     finish({ winner: 3 - loser, reason: "resign" });
   };
   $("b-aimove").onclick = () => { S.paused = false; maybeAI(); };
-  $("b-confirm").onclick = () => finish({ reason: "score" });
-  $("b-resume").onclick = resumePlay;
+  $("b-confirm").onclick = () => { if (S.online) onlineAct("accept-score"); else finish({ reason: "score" }); };
+  $("b-resume").onclick = () => { if (S.online) onlineAct("resume"); else resumePlay(); };
   $("nav-first").onclick = () => setView(0);
   $("nav-prev").onclick = () => setView(shownIndex() - 1);
   $("nav-next").onclick = () => setView(shownIndex() + 1);
   $("nav-last").onclick = () => setView(S.game.moves.length);
   $("nav-branch").onclick = async () => {
-    const g = S.game, k = S.view; if (k === null) return;
+    const g = S.game, k = S.view; if (k === null || S.online) return;
     if (!(await confirmBox(`Bỏ ${g.moves.length - k} nước sau nước ${k} và chơi tiếp từ đây?`, "Chơi tiếp"))) return;
     cancelThinking();
     g.resigned = 0; g.undo(g.moves.length - k);
@@ -508,8 +700,14 @@
   };
 
   const form = $("form-new");
+  function formSize() {
+    if (form.size.value !== "custom") return Number(form.size.value);
+    const n = Math.round(Number($("f-size-custom").value));
+    return Math.max(5, Math.min(19, Number.isFinite(n) ? n : 19));
+  }
+  $("f-size-custom").addEventListener("input", () => { form.size.value = "custom"; fillHandicap(formSize(), Number(form.handicap.value)); });
   form.addEventListener("change", e => {
-    if (e.target.name === "size") { fillHandicap(Number(form.size.value), Number(form.handicap.value)); suggestKomi(); }
+    if (e.target.name === "size") { fillHandicap(formSize(), Number(form.handicap.value)); suggestKomi(); }
     if (e.target.name === "handicap" || e.target.name === "rules") suggestKomi();
     if (e.target.name === "engine") { fillLevels(form.engine.value); syncOpp(); }
     if (e.target.name === "opp") syncOpp();
@@ -520,14 +718,19 @@
     let human = 0;
     if (ai) human = f.color.value === "r" ? (Math.random() < 0.5 ? 1 : 2) : Number(f.color.value);
     const komi = Number(String(f.komi.value).replace(",", "."));
+    if (f.opp.value === "online") {
+      createRoom({ size: formSize(), rules: f.rules.value, handicap: Number(f.handicap.value), komi: Number.isFinite(komi) ? komi : 7.5, color: f.color.value });
+      return;
+    }
+    if (S.online) leaveRoom();
     newGame({
-      size: Number(f.size.value), rules: f.rules.value, handicap: Number(f.handicap.value),
+      size: formSize(), rules: f.rules.value, handicap: Number(f.handicap.value),
       komi: Number.isFinite(komi) ? komi : 7.5, human, engine: ai ? f.engine.value : cfg.engine, level: Number(f.level.value) || cfg.level
     });
   });
   $("dlg-result").addEventListener("close", () => {
     const v = $("dlg-result").returnValue;
-    if (v === "new") openNewGame();
+    if (v === "new") { if (S.online) openLobby(); else openNewGame(); }
     else if (v === "sgf") downloadSGF();
     else if (v === "review") setView(0);
   });
@@ -548,6 +751,7 @@
     else if (k === "u") $("b-undo").click();
     else if (k === "h") $("b-hint").click();
     else if (k === "n") openNewGame();
+    else if (k === "o") openLobby();
   });
 
   setInterval(renderClocks, 1000);
@@ -569,4 +773,7 @@
     }
     render(); maybeAI();
   });
+  const hashRoom = () => { const m = location.hash.match(/^#r=([A-Za-z0-9]{4,12})$/); return m ? m[1].toUpperCase() : null; };
+  if (hashRoom()) enterRoom(hashRoom(), true);
+  window.addEventListener("hashchange", () => { const id = hashRoom(); if (id && (!S.online || S.online.id !== id)) enterRoom(id, true); });
 })();
