@@ -1,0 +1,11 @@
+services:
+  ban-vay:
+    build: .
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    # Muốn thêm KataGo: gắn thư mục chứa katago + model + gtp.cfg rồi bỏ chú thích hai dòng dưới
+    # volumes:
+    #   - ./katago:/katago:ro
+    # environment:
+    #   KATAGO_CMD: "/katago/katago gtp -model /katago/model.bin.gz -config /katago/gtp.cfg"

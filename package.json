@@ -1,0 +1,16 @@
+{
+  "name": "ban-vay",
+  "version": "1.0.0",
+  "description": "Chơi cờ vây với máy trên trình duyệt: bàn 9/13/19, chấp quân, đếm điểm, SGF; tuỳ chọn GNU Go/KataGo qua máy chủ.",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node test/run-tests.js",
+    "test:opensource": "node test/diff-opensource.js",
+    "match": "node test/match-gnugo.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
